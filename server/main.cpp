@@ -1,7 +1,8 @@
-#include <iostream>
+#include "EpollServer.hpp"
 
 int main()
 {
-    std::cout << "Game server started\n";
+    EpollServer server(8080);
+    server.run();
     return 0;
 }

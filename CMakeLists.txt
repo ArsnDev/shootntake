@@ -8,4 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(server
     server/main.cpp
+    server/EpollServer.cpp
+    server/RingBuffer/RingBuffer.cpp
+    server/Session/Session.cpp
 )
