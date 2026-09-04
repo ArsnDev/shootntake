@@ -3,6 +3,7 @@
 #include <cstddef>
 
 #include "../RingBuffer/RingBuffer.hpp"
+#include "SessionState.hpp"
 
 class Session
 {
@@ -14,8 +15,13 @@ public:
     RingBuffer& getRxBuffer() noexcept;
     RingBuffer& getTxBuffer() noexcept;
 
+    SessionState getState() const noexcept;
+    void setState(SessionState state) noexcept;
+    
 private:
     int fd_;
     RingBuffer rxBuffer_;
     RingBuffer txBuffer_;
+
+    SessionState state_ = SessionState::Handshaking;
 };

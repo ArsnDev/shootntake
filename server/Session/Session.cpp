@@ -21,3 +21,13 @@ RingBuffer& Session::getTxBuffer() noexcept
 {
     return txBuffer_;
 }
+
+SessionState Session::getState() const noexcept
+{
+    return state_;
+}
+
+void Session::setState(SessionState state) noexcept
+{
+    state_ = state;
+}

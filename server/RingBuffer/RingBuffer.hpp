@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <span>
 #include <vector>
+#include <optional>
 
 class RingBuffer
 {
@@ -24,6 +25,8 @@ class RingBuffer
 
         std::span<const std::byte> getReadableSpan() const;
         void consumeRead(std::size_t bytesRead);
+
+        std::optional<std::byte> peek(std::size_t offset) const noexcept;
 
     private:
         std::vector<std::byte> buffer_;

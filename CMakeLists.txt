@@ -11,4 +11,10 @@ add_executable(server
     server/EpollServer.cpp
     server/RingBuffer/RingBuffer.cpp
     server/Session/Session.cpp
+    server/WebSocket/WebSocketHandshake.cpp
+    server/WebSocket/WebSocketFrameCodec.cpp
 )
+
+find_package(OpenSSL REQUIRED)
+
+target_link_libraries(server PRIVATE OpenSSL::Crypto)

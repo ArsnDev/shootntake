@@ -71,4 +71,15 @@ void RingBuffer::consumeRead(std::size_t bytesRead)
 
     readIndex_ = (readIndex_ + bytesRead) & mask_;
     usedSize_ -= bytesRead;
-} 
+}
+
+std::optional<std::byte> RingBuffer::peek(std::size_t offset) const noexcept
+{
+    if (offset >= readableSize())
+    {
+        return std::nullopt;
+    }
+
+    const std::size_t index = (readIndex_ + offset) & mask_;
+    return buffer_[index];
+}
