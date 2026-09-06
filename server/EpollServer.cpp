@@ -3,6 +3,8 @@
 #include "WebSocket/WebSocketFrameCodec.hpp"
 #include "WebSocket/WebSocketHandshake.hpp"
 
+#include "Game/Protocol/GameProtocol.hpp"
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstdlib>
@@ -13,6 +15,9 @@
 #include <sys/epoll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <variant>
+#include <chrono>
+#include <vector>
 
 EpollServer::EpollServer(std::uint16_t port)
 {
@@ -110,14 +115,16 @@ void EpollServer::run()
     std::cout << "Server is running and listening for connections..."
               << std::endl;
 
+    auto lastTick = std::chrono::steady_clock::now();
+
     while (true)
     {
-        const int eventCount = epoll_wait(
-            epoll_fd_,
-            events,
-            kMaxEvents,
-            -1);
+        const auto nextTick = lastTick + std::chrono::milliseconds(kTickIntervalMs);
+        const auto now = std::chrono::steady_clock::now();
 
+        const int timeoutMs = now >= nextTick ? 0 : static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(nextTick - now).count());
+        const int eventCount = epoll_wait(epoll_fd_, events, kMaxEvents, timeoutMs);
+        
         if (eventCount == -1)
         {
             if (errno == EINTR)
@@ -150,6 +157,16 @@ void EpollServer::run()
             {
                 handleClientWrite(clientFd);
             }
+        }
+
+        const auto tickNow = std::chrono::steady_clock::now();
+
+        const float deltaSeconds = std::chrono::duration<float>(tickNow - lastTick).count();
+
+        if (deltaSeconds >= static_cast<float>(kTickIntervalMs) / 1000.0f)
+        {
+            tickWorld(deltaSeconds);
+            lastTick = tickNow;
         }
     }
 }
@@ -406,6 +423,8 @@ bool EpollServer::processSessionInput(int clientFd)
 
     session.setState(SessionState::Open);
 
+    addPlayerForClient(clientFd);
+
     std::cout << "WebSocket handshake completed for client fd: "
               << clientFd << std::endl;
 
@@ -446,12 +465,12 @@ bool EpollServer::processWebSocketFrames(int clientFd)
         switch (frame.opcode)
         {
             case WebSocketOpcode::Text:
+            {
+                break;
+            }
             case WebSocketOpcode::Binary:
             {
-                if (!WebSocketFrameCodec::appendFrame(
-                        session.getTxBuffer(),
-                        frame.opcode,
-                        frame.payload))
+                if (!processGameCommand(clientFd, frame.payload))
                 {
                     closeClient(clientFd);
                     return false;
@@ -535,9 +554,173 @@ void EpollServer::closeClient(int clientFd)
         return;
     }
 
+    removePlayerForClient(clientFd);
+
     close(clientFd);
     sessions_.erase(it);
 
     std::cout << "Closed client fd: "
               << clientFd << std::endl;
+}
+
+void EpollServer::addPlayerForClient(int clientFd)
+{
+    if (playerIds_.contains(clientFd))
+    {
+        return;
+    }
+
+    const auto sessionIt = sessions_.find(clientFd);
+
+    if (sessionIt == sessions_.end())
+    {
+        return;
+    }
+
+    const PlayerId playerId = world_.addPlayer();
+
+    playerIds_.emplace(clientFd, playerId);
+
+    const std::vector<std::byte> payload =
+        GameProtocol::encodePlayerAssigned(playerId);
+
+    if (!WebSocketFrameCodec::appendFrame(
+            sessionIt->second.getTxBuffer(),
+            WebSocketOpcode::Binary,
+            payload))
+    {
+        closeClient(clientFd);
+        return;
+    }
+
+    updateClientInterest(clientFd);
+
+    std::cout << "Added player " << playerId
+              << " for client fd: " << clientFd
+              << std::endl;
+}
+
+void EpollServer::removePlayerForClient(int clientFd)
+{
+    const auto playerIt = playerIds_.find(clientFd);
+
+    if (playerIt == playerIds_.end())
+    {
+        return;
+    }
+
+    world_.removePlayer(playerIt->second);
+    playerIds_.erase(playerIt);
+}
+
+bool EpollServer::processGameCommand(
+    int clientFd,
+    std::span<const std::byte> payload)
+{
+    const auto playerIt = playerIds_.find(clientFd);
+
+    if (playerIt == playerIds_.end())
+    {
+        return false;
+    }
+
+    ClientCommand command;
+
+    if (!GameProtocol::decodeClientCommand(payload, command))
+    {
+        return false;
+    }
+
+    if (const auto* inputCommand =
+            std::get_if<InputStateCommand>(&command))
+    {
+        return world_.setInputState(
+            playerIt->second,
+            inputCommand->flags
+        );
+    }
+
+    if (const auto* shootCommand =
+            std::get_if<ShootCommand>(&command))
+    {
+        world_.shoot(
+            playerIt->second,
+            shootCommand->targetX,
+            shootCommand->targetY
+        );
+        return true;
+    }
+
+    return false;
+}
+
+void EpollServer::tickWorld(float deltaSeconds)
+{
+    world_.tick(deltaSeconds);
+    broadcastWorldSnapshot();
+}
+
+void EpollServer::broadcastWorldSnapshot()
+{
+    const std::vector<PlayerView> playerViews =
+        world_.getPlayers();
+
+    std::vector<PlayerSnapshot> playerSnapshots;
+
+    playerSnapshots.reserve(playerViews.size());
+
+    for (const PlayerView& player : playerViews)
+    {
+        playerSnapshots.push_back(PlayerSnapshot{
+            player.playerId,
+            player.x,
+            player.y,
+            player.alive
+        });
+    }
+
+    const std::vector<std::byte> payload =
+        GameProtocol::encodeWorldSnapshot(playerSnapshots);
+
+    if (payload.empty() && !playerSnapshots.empty())
+    {
+        std::cerr << "Failed to encode world snapshot"
+                  << std::endl;
+        return;
+    }
+
+    std::vector<int> clientsToClose;
+    std::vector<int> clientsToUpdate;
+
+    for (auto& [clientFd, session] : sessions_)
+    {
+        if (session.getState() != SessionState::Open)
+        {
+            continue;
+        }
+
+        if (!WebSocketFrameCodec::appendFrame(
+                session.getTxBuffer(),
+                WebSocketOpcode::Binary,
+                payload))
+        {
+            clientsToClose.push_back(clientFd);
+            continue;
+        }
+
+        clientsToUpdate.push_back(clientFd);
+    }
+
+    for (const int clientFd : clientsToClose)
+    {
+        closeClient(clientFd);
+    }
+
+    for (const int clientFd : clientsToUpdate)
+    {
+        if (sessions_.contains(clientFd))
+        {
+            updateClientInterest(clientFd);
+        }
+    }
 }

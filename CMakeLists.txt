@@ -13,6 +13,8 @@ add_executable(server
     server/Session/Session.cpp
     server/WebSocket/WebSocketHandshake.cpp
     server/WebSocket/WebSocketFrameCodec.cpp
+    server/Game/Protocol/GameProtocol.cpp
+    server/Game/World/World.cpp
 )
 
 find_package(OpenSSL REQUIRED)
