@@ -64,10 +64,10 @@ std::span<const std::byte> RingBuffer::getReadableSpan() const
 
 void RingBuffer::consumeRead(std::size_t bytesRead)
 {
-    const std::size_t contiguousReadable =
-        std::min(readableSize(), capacity() - readIndex_);
-
-    assert(bytesRead <= contiguousReadable);
+    if (bytesRead > readableSize())
+    {
+        throw std::out_of_range("RingBuffer consume exceeds readable size");
+    }
 
     readIndex_ = (readIndex_ + bytesRead) & mask_;
     usedSize_ -= bytesRead;

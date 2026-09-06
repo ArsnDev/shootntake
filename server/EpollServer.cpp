@@ -30,6 +30,22 @@ EpollServer::EpollServer(std::uint16_t port)
         std::exit(EXIT_FAILURE);
     }
 
+    const int reuseAddress = 1;
+
+    if (setsockopt(
+            listen_fd_,
+            SOL_SOCKET,
+            SO_REUSEADDR,
+            &reuseAddress,
+            sizeof(reuseAddress)) == -1)
+    {
+        std::cerr << "Failed to set SO_REUSEADDR: "
+                  << std::strerror(errno) << std::endl;
+
+        close(listen_fd_);
+        std::exit(EXIT_FAILURE);
+    }
+
     if (!setNonBlocking(listen_fd_))
     {
         std::cerr << "Failed to set listen socket non-blocking: "
